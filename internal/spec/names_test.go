@@ -88,3 +88,40 @@ func TestMintSkipsReservedResourcePackage(t *testing.T) {
 		}
 	}
 }
+
+func TestIsSafeDefaultValueRejectsEdgeApostrophes(t *testing.T) {
+	// GORM trims every leading and trailing apostrophe from the tag value
+	// (gorm.io/gorm/schema/field.go:265-266), so these would lose the edge
+	// apostrophe and store a different value.
+	for _, value := range []string{"'tis", "students'", "'", "''", "'a'"} {
+		t.Run(value, func(t *testing.T) {
+			if ok, bad := IsSafeDefaultValue(value); ok {
+				t.Fatalf("IsSafeDefaultValue(%q) = true, want false", value)
+			} else if bad != "'" {
+				t.Errorf("IsSafeDefaultValue(%q) bad = %q, want %q", value, bad, "'")
+			}
+		})
+	}
+}
+
+func TestIsSafeDefaultValueKeepsInteriorApostrophes(t *testing.T) {
+	for _, value := range []string{"it's", "O'Brien", "a''b", "Rock 'n' roll (live)"} {
+		t.Run(value, func(t *testing.T) {
+			if ok, bad := IsSafeDefaultValue(value); !ok {
+				t.Fatalf("IsSafeDefaultValue(%q) = false (%q), want true", value, bad)
+			}
+		})
+	}
+}
+
+func TestIsSafeDefaultValueAllowsRawEdgeApostrophes(t *testing.T) {
+	// Values with both parentheses take GORM's raw SQL path, which does not
+	// trim the tag value, and gormDefault escapes their apostrophes.
+	for _, value := range []string{"'(x)'", "'x (y)'", "'a' || upper('b')"} {
+		t.Run(value, func(t *testing.T) {
+			if ok, bad := IsSafeDefaultValue(value); !ok {
+				t.Fatalf("IsSafeDefaultValue(%q) = false (%q), want true", value, bad)
+			}
+		})
+	}
+}
