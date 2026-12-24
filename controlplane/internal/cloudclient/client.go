@@ -25,6 +25,15 @@ import (
 	"time"
 )
 
+// Bounds on a response body. Every endpoint but the logs returns small typed
+// objects. A log response is far larger: Forge sends no limit, so Cloud answers
+// with its default of 100 lines of up to 8 KiB, and JSON escaping can make a
+// line six times that, about 5 MiB in all. The log bound leaves room above it.
+const (
+	maxResponseBytes    = 1 << 20
+	maxLogResponseBytes = 16 << 20
+)
+
 // Client talks to a Gombit Cloud control plane. The zero value is not usable;
 // BaseURL and Token are required.
 type Client struct {
@@ -163,10 +172,14 @@ func (c *Client) GetBuild(ctx context.Context, cloudProjectID, buildID string) (
 	return b, nil
 }
 
-// GetBuildLogs reads a build's log lines from Cloud, optionally only those after
-// `since` (an RFC3339 timestamp) for tailing. §51 GET /builds/{buildID}/logs.
-// The build id addresses the log owner directly, so no Cloud project id is
-// needed. An empty `since` returns all lines.
+// GetBuildLogs reads a build's newest log lines from Cloud, optionally only those
+// at or after `since` (an RFC3339 timestamp) for tailing. §51
+// GET /builds/{buildID}/logs. The build id addresses the log owner directly, so
+// no Cloud project id is needed.
+//
+// It returns at most 100 lines, Cloud's default when no limit is sent, with or
+// without `since`. When more match, the older ones are left out and nothing in
+// the response says so.
 func (c *Client) GetBuildLogs(ctx context.Context, buildID, since string) ([]BuildLog, error) {
 	path := "/builds/" + buildID + "/logs"
 	if since != "" {
@@ -175,7 +188,7 @@ func (c *Client) GetBuildLogs(ctx context.Context, buildID, since string) ([]Bui
 	var wrap struct {
 		Logs []BuildLog `json:"logs"`
 	}
-	if err := c.do(ctx, http.MethodGet, path, "", nil, &wrap); err != nil {
+	if err := c.doBounded(ctx, http.MethodGet, path, "", nil, &wrap, maxLogResponseBytes); err != nil {
 		return nil, err
 	}
 	return wrap.Logs, nil
@@ -245,11 +258,11 @@ func (c *Client) GetDeployment(ctx context.Context, envID, deploymentID string) 
 	return d, nil
 }
 
-// GetDeploymentLogs reads a deployment's application logs from Cloud, optionally
-// only those after `since` (an RFC3339 timestamp) for tailing. §51
-// GET /deployments/{deploymentID}/logs. The deployment id addresses the log owner
-// directly, so no environment id is needed on the wire. An empty `since` returns
-// all lines.
+// GetDeploymentLogs reads a deployment's newest application log lines from Cloud,
+// optionally only those at or after `since` (an RFC3339 timestamp) for tailing.
+// §51 GET /deployments/{deploymentID}/logs. The deployment id addresses the log
+// owner directly, so no environment id is needed on the wire. It returns at most
+// 100 lines, as GetBuildLogs does.
 func (c *Client) GetDeploymentLogs(ctx context.Context, deploymentID, since string) ([]DeploymentLog, error) {
 	path := "/deployments/" + deploymentID + "/logs"
 	if since != "" {
@@ -258,7 +271,7 @@ func (c *Client) GetDeploymentLogs(ctx context.Context, deploymentID, since stri
 	var wrap struct {
 		Logs []DeploymentLog `json:"logs"`
 	}
-	if err := c.do(ctx, http.MethodGet, path, "", nil, &wrap); err != nil {
+	if err := c.doBounded(ctx, http.MethodGet, path, "", nil, &wrap, maxLogResponseBytes); err != nil {
 		return nil, err
 	}
 	return wrap.Logs, nil
@@ -282,6 +295,12 @@ func (c *Client) Rollback(ctx context.Context, envID string) (Deployment, error)
 // decodes {"error": {code, message}} into an *Error. contentType is set only when
 // a body is sent.
 func (c *Client) do(ctx context.Context, method, path, contentType string, body io.Reader, out any) error {
+	return c.doBounded(ctx, method, path, contentType, body, out, maxResponseBytes)
+}
+
+// doBounded is do with the endpoint's own bound on the response body. A 2xx
+// response over it is an error that says so.
+func (c *Client) doBounded(ctx context.Context, method, path, contentType string, body io.Reader, out any, maxBytes int64) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+"/api/v1"+path, body)
 	if err != nil {
 		return fmt.Errorf("cloud: build request: %w", err)
@@ -299,13 +318,17 @@ func (c *Client) do(ctx context.Context, method, path, contentType string, body 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// One byte past the bound tells a response over it from one that just fits.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return fmt.Errorf("cloud: read response: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return decodeError(resp.StatusCode, raw)
+	}
+	if int64(len(raw)) > maxBytes {
+		return fmt.Errorf("cloud: %s %s: response is larger than %d bytes", method, path, maxBytes)
 	}
 	if out == nil || len(raw) == 0 {
 		return nil
