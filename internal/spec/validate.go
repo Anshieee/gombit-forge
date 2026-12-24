@@ -2,6 +2,7 @@ package spec
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ const (
 	CodeDuplicateID       Code = "duplicate_id"
 	CodeInvalidSlug       Code = "invalid_slug"
 	CodeDuplicateSlug     Code = "duplicate_slug"
+	CodeDuplicatePagePath Code = "duplicate_page_path"
 	CodeInvalidStorage    Code = "invalid_storage_name"
 	CodeDuplicateStore    Code = "duplicate_storage_name"
 	CodeInvalidCodeName   Code = "invalid_code_name"
@@ -558,6 +560,7 @@ var capabilityAllowedTypes = map[string]typeSet{
 
 func (v *validator) validatePages() {
 	slugs := map[string]ID{}
+	pageFiles := map[string]string{}
 	// The MVP allows at most one resource_form page per resource, so "the form
 	// page" is unambiguous: the compiler generates its create/edit UI at the
 	// page's own route and every "New"/"Edit" link targets it (DESIGN.md §18).
@@ -586,6 +589,7 @@ func (v *validator) validatePages() {
 				"page slug %q already used by page %s", page.Slug, owner)
 		} else {
 			slugs[page.Slug] = page.ID
+			v.validatePagePath(page, path+".slug", pageFiles)
 		}
 
 		switch page.Type {
@@ -616,6 +620,33 @@ func (v *validator) validatePages() {
 				"unsupported page type %q", page.Type)
 		}
 	}
+}
+
+func (v *validator) validatePagePath(page *Page, slugPath string, pageFiles map[string]string) {
+	component := FrontendPageComponentName(page)
+	if component == "" {
+		return
+	}
+	directory := FrontendDashboardPackage
+	if page.Type != PageDashboard {
+		resource := v.spec.FindResource(page.Resource)
+		if resource == nil {
+			return // the resource reference is validated separately
+		}
+		if page.Type == PageResourceForm && !resource.Behavior.CreateEnabled && !resource.Behavior.UpdateEnabled {
+			return // read-only resources emit no form page
+		}
+		directory = ResourcePackageName(resource.CodeName)
+	}
+	file := path.Join(directory, component+".tsx")
+	key := strings.ToLower(file)
+	if other, taken := pageFiles[key]; taken {
+		v.report(CodeDuplicatePagePath, slugPath, page.ID,
+			"page slug %q generates %q, which collides with %q on case-insensitive filesystems; rename one page slug",
+			page.Slug, file, other)
+		return
+	}
+	pageFiles[key] = file
 }
 
 // validatePageConfigMatchesType enforces that a page carries only the config

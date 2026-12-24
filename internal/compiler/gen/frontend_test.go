@@ -1496,17 +1496,17 @@ func TestFrontendNoImplicitList(t *testing.T) {
 	}
 }
 
-// TestPascalSlugIsInjective guards the component-name derivation: two distinct,
+// TestFrontendPageComponentNameIsInjective guards the component-name derivation: two distinct,
 // valid slugs must never fold to the same identifier, or two committed pages
 // could fail to build (the #134 pattern). The digit-adjacency case is the one
 // that a naive PascalCase collides ("a1" vs "a-1").
-func TestPascalSlugIsInjective(t *testing.T) {
+func TestFrontendPageComponentNameIsInjective(t *testing.T) {
 	slugs := []string{"a1", "a-1", "ab", "a-b", "active-customers", "x1y", "x-1y", "order-lines"}
 	seen := map[string]string{}
 	for _, s := range slugs {
-		got := pascalSlug(s)
+		got := spec.FrontendPageComponentName(&spec.Page{Type: spec.PageResourceTable, Slug: s})
 		if other, dup := seen[got]; dup {
-			t.Errorf("pascalSlug(%q) == pascalSlug(%q) == %q; must be injective", s, other, got)
+			t.Errorf("slugs %q and %q both produce %q; component names must be injective", s, other, got)
 		}
 		seen[got] = s
 	}

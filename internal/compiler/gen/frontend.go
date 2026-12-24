@@ -51,10 +51,8 @@ func Frontend(g *graph.Graph) ([]File, error) {
 	}
 
 	var files []File
-	// One guard for every page-driven component name, so a detail, form and table
-	// (or two of any) can never collide on a file path or a registry import name.
-	// Slugs are globally unique and pascalSlug is injective, so this is
-	// belt-and-suspenders.
+	// Keep an exact-name backstop for the registry's shared import namespace.
+	// Spec validation separately checks full paths on case-insensitive filesystems.
 	seen := make(map[string]string) // component name -> slug
 
 	// Validate every resource's frontend name up front, even a page-less resource
@@ -159,7 +157,7 @@ func Frontend(g *graph.Graph) ([]File, error) {
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, File{Path: path.Join(FrontendRoot, dashboardPackage, view.Component+".tsx"), Content: []byte(src)})
+		files = append(files, File{Path: path.Join(FrontendRoot, spec.FrontendDashboardPackage, view.Component+".tsx"), Content: []byte(src)})
 	}
 
 	// Ordered navigation from the spec (DESIGN.md §4.5): each entry points at a
@@ -414,7 +412,7 @@ func newDetailView(g *graph.Graph, page *graph.Page) detailView {
 	view := detailView{
 		Banner:         tsBanner,
 		Package:        PackageName(resource),
-		Component:      pascalSlug(page.Spec.Slug) + "DetailPage",
+		Component:      spec.FrontendPageComponentName(page.Spec),
 		Type:           resource.CodeName(),
 		Slug:           page.Spec.Slug,
 		Title:          title,
@@ -471,7 +469,7 @@ func relatedSections(g *graph.Graph, resource *graph.Resource) []relatedSection 
 func newDashboardView(g *graph.Graph, page *graph.Page) dashboardView {
 	view := dashboardView{
 		Banner:    tsBanner,
-		Component: pascalSlug(page.Spec.Slug) + "DashboardPage",
+		Component: spec.FrontendPageComponentName(page.Spec),
 		Slug:      page.Spec.Slug,
 		Title:     page.Spec.Label,
 	}
@@ -588,7 +586,7 @@ func newFormView(g *graph.Graph, page *graph.Page) formView {
 	view := formView{
 		Banner:         tsBanner,
 		Package:        PackageName(resource),
-		Component:      pascalSlug(page.Spec.Slug) + "FormPage",
+		Component:      spec.FrontendPageComponentName(page.Spec),
 		Type:           resource.CodeName(),
 		Slug:           page.Spec.Slug,
 		Title:          title,
@@ -626,7 +624,7 @@ func newTableView(g *graph.Graph, page *graph.Page) tableView {
 	view := tableView{
 		Banner:         tsBanner,
 		Package:        PackageName(resource),
-		Component:      pascalSlug(page.Spec.Slug) + "TablePage",
+		Component:      spec.FrontendPageComponentName(page.Spec),
 		Type:           resource.CodeName(),
 		Title:          title,
 		Slug:           page.Spec.Slug,
@@ -658,34 +656,6 @@ func newTableView(g *graph.Graph, page *graph.Page) tableView {
 		view.Filters = append(view.Filters, filterFieldFor(field))
 	}
 	return view
-}
-
-// pascalSlug turns a lower-kebab-case slug into a PascalCase identifier segment:
-// "active-customers" -> "ActiveCustomers".
-//
-// It is injective over valid slugs, so two distinct slugs can never derive the
-// same component name (which would make an already-committed revision fail to
-// build — the #134 footgun). A letter-starting segment is PascalCased, marking
-// the boundary with a capital; a digit-starting segment can't be upper-cased, so
-// PascalCasing alone would erase its hyphen boundary ("a1" and "a-1" would both
-// fold to "A1") — an underscore keeps the boundary, and since a valid slug never
-// starts with a digit no leading underscore is ever produced. The component-name
-// guard in Frontend is then pure belt-and-suspenders.
-func pascalSlug(slug string) string {
-	var b strings.Builder
-	for _, part := range strings.Split(slug, "-") {
-		if part == "" {
-			continue
-		}
-		if c := part[0]; c >= '0' && c <= '9' {
-			b.WriteByte('_')
-			b.WriteString(part)
-			continue
-		}
-		b.WriteString(strings.ToUpper(part[:1]))
-		b.WriteString(part[1:])
-	}
-	return b.String()
 }
 
 // frontendFieldFor maps a field to its TypeScript form representation.
@@ -737,10 +707,6 @@ func frontendFieldFor(field *graph.Field) frontendField {
 	}
 	return f
 }
-
-// dashboardPackage is the shared frontend package for dashboard pages, which are
-// not scoped to a resource.
-const dashboardPackage = "dashboard"
 
 // dashboardView is the template data for one dashboard page.
 type dashboardView struct {
