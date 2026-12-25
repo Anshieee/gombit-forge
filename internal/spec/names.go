@@ -84,45 +84,6 @@ func ResourcePackageName(codeName string) string {
 	return strings.ToLower(codeName)
 }
 
-// FrontendDashboardPackage is the shared output directory for dashboard pages.
-const FrontendDashboardPackage = "dashboard"
-
-// FrontendPageComponentName is both the component name and the frontend file
-// basename (before .tsx). Unknown page types have no component.
-func FrontendPageComponentName(page *Page) string {
-	var suffix string
-	switch page.Type {
-	case PageResourceTable:
-		suffix = "TablePage"
-	case PageResourceForm:
-		suffix = "FormPage"
-	case PageResourceDetail:
-		suffix = "DetailPage"
-	case PageDashboard:
-		suffix = "DashboardPage"
-	default:
-		return ""
-	}
-
-	var b strings.Builder
-	for _, part := range strings.Split(page.Slug, "-") {
-		if part == "" {
-			continue
-		}
-		// Capital letters mark word boundaries. A digit cannot capitalize, so
-		// keep that boundary with an underscore (a-1 and a1 must stay distinct).
-		if c := part[0]; c >= '0' && c <= '9' {
-			b.WriteByte('_')
-			b.WriteString(part)
-			continue
-		}
-		b.WriteString(strings.ToUpper(part[:1]))
-		b.WriteString(part[1:])
-	}
-	b.WriteString(suffix)
-	return b.String()
-}
-
 // reservedResourcePackages are the package names a resource may not fold to,
 // besides the Go keywords: the names the go tool treats specially and the one
 // directory the generator itself owns. The fold is both the directory basename

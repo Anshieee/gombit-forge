@@ -1496,17 +1496,17 @@ func TestFrontendNoImplicitList(t *testing.T) {
 	}
 }
 
-// TestFrontendPageComponentNameIsInjective guards the component-name derivation: two distinct,
+// TestPascalSlugIsInjective guards the component-name derivation: two distinct,
 // valid slugs must never fold to the same identifier, or two committed pages
 // could fail to build (the #134 pattern). The digit-adjacency case is the one
 // that a naive PascalCase collides ("a1" vs "a-1").
-func TestFrontendPageComponentNameIsInjective(t *testing.T) {
+func TestPascalSlugIsInjective(t *testing.T) {
 	slugs := []string{"a1", "a-1", "ab", "a-b", "active-customers", "x1y", "x-1y", "order-lines"}
 	seen := map[string]string{}
 	for _, s := range slugs {
-		got := spec.FrontendPageComponentName(&spec.Page{Type: spec.PageResourceTable, Slug: s})
+		got := pascalSlug(s)
 		if other, dup := seen[got]; dup {
-			t.Errorf("slugs %q and %q both produce %q; component names must be injective", s, other, got)
+			t.Errorf("pascalSlug(%q) == pascalSlug(%q) == %q; must be injective", s, other, got)
 		}
 		seen[got] = s
 	}
@@ -1576,5 +1576,42 @@ func TestFrontendRejectsReservedResourceName(t *testing.T) {
 	g := oneResourceGraph(t, "Main", "mains", field("Name", "name", spec.TypeString))
 	if _, err := Frontend(g); err == nil {
 		t.Fatal("Frontend must reject a resource folding to package main")
+	}
+}
+
+func TestFrontendCaseInsensitivePagePaths(t *testing.T) {
+	s := buildGraph2(t).Spec
+	for _, p := range s.Pages {
+		var slug string
+		switch p.Slug {
+		case "home":
+			p.Slug, slug = "home-page", "homepage"
+		case "customers":
+			p.Slug, slug = "open-orders", "openorders"
+		default:
+			continue
+		}
+		second := *p
+		second.ID, second.Slug = spec.MustNewID(spec.KindPage), slug
+		s.Pages = append(s.Pages, &second)
+	}
+	g, err := graph.Build(s)
+	if err != nil {
+		t.Fatalf("saved pages must remain valid: %v", err)
+	}
+	files := frontendFiles(t, g)
+	registry := files[FrontendRoot+"/resources.tsx"]
+	for _, tc := range []struct{ dir, slug, component string }{
+		{"dashboard", "home-page", "HomePageDashboardPage"},
+		{"dashboard", "homepage", "HomepageDashboardPage2"},
+		{"customer", "open-orders", "OpenOrdersTablePage"},
+		{"customer", "openorders", "OpenordersTablePage2"},
+	} {
+		module := tc.dir + "/" + tc.component
+		if !strings.Contains(files[FrontendRoot+"/"+module+".tsx"], "export function "+tc.component+"(") ||
+			!strings.Contains(registry, "import { "+tc.component+" } from \"./"+module+"\"") ||
+			!strings.Contains(registry, `path: "`+tc.slug+`", element: <`+tc.component+` />`) {
+			t.Errorf("missing component or route for %s at %s", tc.slug, module)
+		}
 	}
 }

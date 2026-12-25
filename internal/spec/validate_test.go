@@ -1,68 +1,6 @@
 package spec
 
-import (
-	"strings"
-	"testing"
-)
-
-func TestValidateCaseInsensitivePagePaths(t *testing.T) {
-	for _, tc := range []struct {
-		name                          string
-		firstSlug, secondSlug         string
-		firstType, secondType         PageType
-		firstResource, secondResource ID
-		firstPath, secondPath         string
-	}{
-		{
-			name: "tables in the same resource directory", firstSlug: "open-orders", secondSlug: "openorders",
-			firstType: PageResourceTable, secondType: PageResourceTable, firstResource: fixCustomer, secondResource: fixCustomer,
-			firstPath: "customer/OpenOrdersTablePage.tsx", secondPath: "customer/OpenordersTablePage.tsx",
-		},
-		{
-			name: "dashboards", firstSlug: "home-page", secondSlug: "homepage",
-			firstType: PageDashboard, secondType: PageDashboard,
-			firstPath: "dashboard/HomePageDashboardPage.tsx", secondPath: "dashboard/HomepageDashboardPage.tsx",
-		},
-		{
-			name: "tables in different resource directories", firstSlug: "open-orders", secondSlug: "openorders",
-			firstType: PageResourceTable, secondType: PageResourceTable, firstResource: fixCustomer, secondResource: fixInvoice,
-		},
-		{
-			name: "table and form have different suffixes", firstSlug: "open-orders", secondSlug: "openorders",
-			firstType: PageResourceTable, secondType: PageResourceForm, firstResource: fixCustomer, secondResource: fixCustomer,
-		},
-		{
-			name: "digit segment keeps its underscore", firstSlug: "order-1", secondSlug: "order1",
-			firstType: PageResourceTable, secondType: PageResourceTable, firstResource: fixCustomer, secondResource: fixCustomer,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := validSpec()
-			s.Pages = []*Page{
-				{ID: fixPageCustomers, Label: "First", Slug: tc.firstSlug, Type: tc.firstType, Resource: tc.firstResource},
-				{ID: fixPageInvoices, Label: "Second", Slug: tc.secondSlug, Type: tc.secondType, Resource: tc.secondResource},
-			}
-			s.Navigation = nil
-			ds := Validate(s)
-			if tc.firstPath == "" {
-				if len(ds) != 0 {
-					t.Fatalf("distinct generated paths must validate: %v", ds)
-				}
-				return
-			}
-			if len(ds) != 1 {
-				t.Fatalf("expected one generated page path diagnostic, got %v", ds)
-			}
-			d := ds[0]
-			if d.Code != "duplicate_page_path" || d.Path != "$.pages[1].slug" || d.Entity != fixPageInvoices {
-				t.Fatalf("diagnostic must identify the offending slug: %+v", d)
-			}
-			if !strings.Contains(d.Message, tc.firstPath) || !strings.Contains(d.Message, tc.secondPath) {
-				t.Errorf("diagnostic must name both generated paths: %s", d.Message)
-			}
-		})
-	}
-}
+import "testing"
 
 func TestValidSpecPasses(t *testing.T) {
 	if diagnostics := Validate(validSpec()); diagnostics != nil {
